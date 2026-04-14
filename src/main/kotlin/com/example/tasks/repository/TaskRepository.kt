@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.jdbc.support.GeneratedKeyHolder
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Transactional
 import java.sql.ResultSet
 
 /**
@@ -93,6 +94,24 @@ class TaskRepository(private val jdbcClient: JdbcClient) {
             .param("id", id)
             .param("status", status.name)
             .update()
+
+    /**
+     * Атомарно обновляет статус и возвращает актуальную задачу.
+     *
+     * @Transactional гарантирует, что UPDATE и последующий SELECT идут
+     * в одной транзакции БД: конкурентный DELETE или UPDATE этой же
+     * строки из другой транзакции будет заблокирован (строка залочена
+     * нашим UPDATE до commit), а значит второй SELECT увидит именно
+     * те значения, которые мы только что записали.
+     *
+     * Возвращает null, если задачи с таким id нет — UPDATE не затронул
+     * ни одной строки.
+     */
+    @Transactional
+    fun updateStatusAndFetch(id: Long, status: TaskStatus): Task? {
+        if (updateStatus(id, status) == 0) return null
+        return findById(id)
+    }
 
     fun deleteById(id: Long): Int =
         jdbcClient.sql(SQL_DELETE_BY_ID)

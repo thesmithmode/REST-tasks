@@ -100,10 +100,10 @@ class TaskServiceTest {
     @Test
     @DisplayName("updateStatus меняет статус и возвращает актуальную задачу")
     fun updateStatus_updatesAndReturnsActual() {
-        every { repository.updateStatus(1L, TaskStatus.DONE) } returns 1
-        // Вторая выборка имитирует обновлённое updated_at от CURRENT_TIMESTAMP.
+        // updateStatusAndFetch — одна транзакция, сервис не разбивает
+        // её на две подписки, поэтому и мок один.
         val updatedAt = now.plusMinutes(5)
-        every { repository.findById(1L) } returns
+        every { repository.updateStatusAndFetch(1L, TaskStatus.DONE) } returns
             sampleTask(id = 1L, status = TaskStatus.DONE, updatedAt = updatedAt)
 
         StepVerifier.create(service.updateStatus(1L, UpdateTaskStatusRequest(TaskStatus.DONE)))
@@ -115,15 +115,15 @@ class TaskServiceTest {
     }
 
     @Test
-    @DisplayName("updateStatus кидает TaskNotFoundException, если строка не обновилась")
-    fun updateStatus_throwsWhenNoRowUpdated() {
-        every { repository.updateStatus(99L, TaskStatus.DONE) } returns 0
+    @DisplayName("updateStatus кидает TaskNotFoundException, если строки нет")
+    fun updateStatus_throwsWhenMissing() {
+        every { repository.updateStatusAndFetch(99L, TaskStatus.DONE) } returns null
 
         StepVerifier.create(service.updateStatus(99L, UpdateTaskStatusRequest(TaskStatus.DONE)))
             .expectError(TaskNotFoundException::class.java)
             .verify()
 
-        // Повторного чтения быть не должно — нет смысла читать то, чего нет.
+        // Отдельного findById быть не должно — атомарная операция его не использует.
         verify(exactly = 0) { repository.findById(any()) }
     }
 

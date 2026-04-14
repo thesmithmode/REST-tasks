@@ -111,6 +111,25 @@ class TaskRepositoryTest @Autowired constructor(
     }
 
     @Test
+    @DisplayName("updateStatusAndFetch возвращает задачу с обновлёнными полями")
+    fun updateStatusAndFetchReturnsUpdatedRow() {
+        val pastTime = LocalDateTime.now().minusDays(1).truncatedTo(ChronoUnit.MICROS)
+        val saved = repository.save(newTask(title = "t", createdAt = pastTime))
+
+        val fetched = repository.updateStatusAndFetch(saved.id!!, TaskStatus.DONE)
+
+        assertNotNull(fetched)
+        assertEquals(TaskStatus.DONE, fetched!!.status)
+        assertTrue(fetched.updatedAt.isAfter(pastTime))
+    }
+
+    @Test
+    @DisplayName("updateStatusAndFetch возвращает null для несуществующей задачи")
+    fun updateStatusAndFetchReturnsNullWhenMissing() {
+        assertNull(repository.updateStatusAndFetch(9999L, TaskStatus.DONE))
+    }
+
+    @Test
     @DisplayName("deleteById удаляет задачу, возвращает число затронутых строк")
     fun deleteById() {
         val saved = repository.save(newTask())

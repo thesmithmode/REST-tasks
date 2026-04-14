@@ -51,14 +51,12 @@ class TaskService(
         .map(TaskResponse::from)
 
     fun getTaskById(id: Long): Mono<TaskResponse> = Mono
-        // fromCallable допускает null → Mono становится empty;
-        // switchIfEmpty превращает отсутствие в ошибку 404.
-        .fromCallable { repository.findById(id) }
+        // `?: throw` превращает отсутствие задачи в ошибку ещё внутри
+        // блокирующего callable — Reactor упакует её в Mono.error.
+        // Так мы избегаем возни с Mono<Task?> и `!!` после switchIfEmpty.
+        .fromCallable { repository.findById(id) ?: throw TaskNotFoundException(id) }
         .subscribeOn(jdbcScheduler)
-        .switchIfEmpty(Mono.error { TaskNotFoundException(id) })
-        // После switchIfEmpty значение гарантированно не-null, но Kotlin
-        // этого не выводит из Mono<Task?>, поэтому приводим явно.
-        .map { TaskResponse.from(it!!) }
+        .map(TaskResponse::from)
 
     fun getTasks(page: Int, size: Int, status: TaskStatus?): Mono<PageResponse<TaskResponse>> = Mono
         .fromCallable {
@@ -76,20 +74,16 @@ class TaskService(
         // избавляет от двойной проверки ниже по коду.
         val newStatus = requireNotNull(request.status) { "status обязателен" }
         return Mono
-            .fromCallable { repository.updateStatus(id, newStatus) }
-            .subscribeOn(jdbcScheduler)
-            .flatMap { updated ->
-                if (updated == 0) {
-                    Mono.error(TaskNotFoundException(id))
-                } else {
-                    // Повторное чтение нужно, чтобы отдать клиенту актуальные
-                    // createdAt/updatedAt после UPDATE с CURRENT_TIMESTAMP.
-                    Mono.fromCallable { repository.findById(id) }
-                        .subscribeOn(jdbcScheduler)
-                        .switchIfEmpty(Mono.error { TaskNotFoundException(id) })
-                        .map { TaskResponse.from(it!!) }
-                }
+            // updateStatusAndFetch атомарен на уровне БД (@Transactional):
+            // UPDATE и SELECT идут в одной транзакции, поэтому гонка с
+            // параллельным DELETE/UPDATE этой же строки исключена —
+            // строка залочена до commit.
+            .fromCallable {
+                repository.updateStatusAndFetch(id, newStatus)
+                    ?: throw TaskNotFoundException(id)
             }
+            .subscribeOn(jdbcScheduler)
+            .map(TaskResponse::from)
     }
 
     fun deleteTask(id: Long): Mono<Void> = Mono
