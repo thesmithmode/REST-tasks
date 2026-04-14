@@ -70,9 +70,7 @@ class TaskController(private val service: TaskService) {
 
     @DeleteMapping("/{id}")
     fun delete(@PathVariable id: Long): Mono<ResponseEntity<Void>> =
-        // 204 No Content по ТЗ: возвращаем ResponseEntity из then, чтобы
-        // Mono<Void> от сервиса превратился в корректный статус без тела.
-        service.deleteTask(id).then(Mono.fromCallable {
-            ResponseEntity.noContent().build<Void>()
-        })
+        // 204 No Content по ТЗ: thenReturn подставляет константное значение
+        // после завершения Mono<Void> — дешевле и чище, чем fromCallable.
+        service.deleteTask(id).thenReturn(ResponseEntity.noContent().build())
 }
