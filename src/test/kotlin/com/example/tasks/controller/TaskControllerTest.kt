@@ -366,6 +366,43 @@ class TaskControllerTest {
     }
 
     @Test
+    @DisplayName("GET /api/tasks/{id} с Accept: application/xml возвращает 406")
+    fun getByIdReturns406OnUnsupportedAccept() {
+        // HttpMediaTypeNotAcceptableException поднимается на этапе записи
+        // ответа: конвертер JSON не умеет XML, а других у нас нет. Тип
+        // возврата Mono<T> — значит, сначала первичный dispatch вернёт
+        // 200 (async started), и только asyncDispatch проявит 406.
+        every { service.getTaskById(1L) } returns Mono.just(sampleResponse())
+
+        val mvc = mockMvc.perform(
+            get("/api/tasks/1").accept(MediaType.APPLICATION_XML)
+        ).andReturn()
+
+        // 406 сам по себе — пустое тело, потому что клиент не принимает
+        // ни один формат, который мы умеем писать. Проверяем только код.
+        mockMvc.perform(asyncDispatch(mvc))
+            .andExpect(status().isNotAcceptable)
+    }
+
+    @Test
+    @DisplayName("Необработанное исключение сервиса превращается в 500 INTERNAL_ERROR")
+    fun serviceFailureReturns500() {
+        // Подставляем неожиданную ошибку (скажем, SQL-уровня), которая не
+        // ловится специальными хендлерами. Advice должен отдать 500 с
+        // нейтральным сообщением — без утечки класса исключения клиенту.
+        every { service.getTaskById(1L) } returns
+            Mono.error(RuntimeException("boom: taint this should not leak to client"))
+
+        val mvc = mockMvc.perform(get("/api/tasks/1"))
+            .andExpect(status().isOk).andReturn()
+
+        mockMvc.perform(asyncDispatch(mvc))
+            .andExpect(status().isInternalServerError)
+            .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
+            .andExpect(jsonPath("$.message").value("Внутренняя ошибка сервера"))
+    }
+
+    @Test
     @DisplayName("DELETE /api/tasks/{id} возвращает 404 если задачи нет")
     fun deleteReturns404() {
         every { service.deleteTask(42L) } returns Mono.error(TaskNotFoundException(42L))
