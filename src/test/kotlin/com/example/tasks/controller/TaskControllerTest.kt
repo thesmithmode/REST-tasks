@@ -198,6 +198,16 @@ class TaskControllerTest {
     }
 
     @Test
+    @DisplayName("GET /api/tasks с size больше лимита возвращает 400")
+    fun listReturns400OnSizeAboveLimit() {
+        mockMvc.perform(get("/api/tasks?page=0&size=1000"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+
+        verify(exactly = 0) { service.getTasks(any(), any(), any()) }
+    }
+
+    @Test
     @DisplayName("PATCH /api/tasks/{id}/status возвращает 200 и обновлённую задачу")
     fun updateStatusReturns200() {
         every { service.updateStatus(1L, any()) } returns Mono.just(sampleResponse(status = TaskStatus.DONE))

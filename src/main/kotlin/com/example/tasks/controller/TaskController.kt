@@ -7,6 +7,7 @@ import com.example.tasks.dto.UpdateTaskStatusRequest
 import com.example.tasks.model.TaskStatus
 import com.example.tasks.service.TaskService
 import jakarta.validation.Valid
+import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -45,11 +46,17 @@ class TaskController(private val service: TaskService) {
     @GetMapping
     fun list(
         // page/size обязательны по ТЗ (required=true — дефолт у @RequestParam).
-        // @Min защищает от отрицательных значений — ошибка будет 400.
+        // @Min защищает от отрицательных значений, @Max(100) на size —
+        // от DoS вида ?size=1000000, который заставил бы сервис выгрузить
+        // гигантский набор строк, съесть память и забить сеть.
         @RequestParam @Min(0) page: Int,
-        @RequestParam @Min(1) size: Int,
+        @RequestParam @Min(1) @Max(MAX_PAGE_SIZE) size: Int,
         @RequestParam(required = false) status: TaskStatus?,
     ): Mono<PageResponse<TaskResponse>> = service.getTasks(page, size, status)
+
+    private companion object {
+        const val MAX_PAGE_SIZE = 100L
+    }
 
     @GetMapping("/{id}")
     fun getById(@PathVariable id: Long): Mono<TaskResponse> =
