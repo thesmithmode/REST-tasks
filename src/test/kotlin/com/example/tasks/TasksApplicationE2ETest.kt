@@ -44,15 +44,17 @@ class TasksApplicationE2ETest @Autowired constructor(
         rest.restTemplate.requestFactory = JdkClientHttpRequestFactory()
     }
 
+    /** Заголовки `Content-Type: application/json` для тел запросов. */
+    private fun jsonHeaders() = HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }
+
     @Test
     @DisplayName("Полный сценарий CRUD через HTTP")
     fun fullCrudFlow() {
         // --- CREATE ---
-        val createHeaders = HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }
         val createBody = """{"title":"E2E task","description":"integration test"}"""
         val created = rest.postForEntity(
             "/api/tasks",
-            HttpEntity(createBody, createHeaders),
+            HttpEntity(createBody, jsonHeaders()),
             TaskResponse::class.java,
         )
         assertEquals(HttpStatus.CREATED, created.statusCode)
@@ -77,11 +79,10 @@ class TasksApplicationE2ETest @Autowired constructor(
         assertTrue(content.isNotEmpty(), "Список задач не должен быть пустым после POST")
 
         // --- PATCH status ---
-        val patchHeaders = HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }
         val patched = rest.exchange(
             "/api/tasks/$id/status",
             HttpMethod.PATCH,
-            HttpEntity("""{"status":"DONE"}""", patchHeaders),
+            HttpEntity("""{"status":"DONE"}""", jsonHeaders()),
             TaskResponse::class.java,
         )
         assertEquals(HttpStatus.OK, patched.statusCode)
@@ -103,10 +104,9 @@ class TasksApplicationE2ETest @Autowired constructor(
     @Test
     @DisplayName("POST с пустым title возвращает 400 и структуру VALIDATION_ERROR")
     fun validationErrorShape() {
-        val headers = HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }
         val response = rest.postForEntity(
             "/api/tasks",
-            HttpEntity("""{"title":"","description":null}""", headers),
+            HttpEntity("""{"title":"","description":null}""", jsonHeaders()),
             Map::class.java,
         )
         assertEquals(HttpStatus.BAD_REQUEST, response.statusCode)
@@ -114,5 +114,49 @@ class TasksApplicationE2ETest @Autowired constructor(
         // errors — массив с полем "field": "title"
         val errors = response.body!!["errors"] as List<*>
         assertTrue(errors.any { (it as Map<*, *>)["field"] == "title" })
+    }
+
+    @Test
+    @DisplayName("Неизвестный путь возвращает 404 ROUTE_NOT_FOUND через реальную связку")
+    fun unknownRouteReturns404() {
+        val response = rest.getForEntity("/api/does-not-exist", Map::class.java)
+        assertEquals(HttpStatus.NOT_FOUND, response.statusCode)
+        assertEquals("ROUTE_NOT_FOUND", response.body!!["code"])
+    }
+
+    @Test
+    @DisplayName("Неподдерживаемый HTTP-метод возвращает 405 с Allow-заголовком")
+    fun unsupportedMethodReturns405() {
+        // PATCH на коллекцию /api/tasks не объявлен — контроллер умеет POST/GET.
+        val response = rest.exchange(
+            "/api/tasks",
+            HttpMethod.PATCH,
+            HttpEntity("{}", jsonHeaders()),
+            Map::class.java,
+        )
+        assertEquals(HttpStatus.METHOD_NOT_ALLOWED, response.statusCode)
+        assertEquals("METHOD_NOT_ALLOWED", response.body!!["code"])
+        assertNotNull(response.headers["Allow"], "заголовок Allow обязателен по RFC 7231")
+    }
+
+    @Test
+    @DisplayName("Неподдерживаемый Content-Type возвращает 415")
+    fun unsupportedMediaTypeReturns415() {
+        val headers = HttpHeaders().apply { contentType = MediaType.TEXT_PLAIN }
+        val response = rest.postForEntity(
+            "/api/tasks",
+            HttpEntity("title=x", headers),
+            Map::class.java,
+        )
+        assertEquals(HttpStatus.UNSUPPORTED_MEDIA_TYPE, response.statusCode)
+        assertEquals("UNSUPPORTED_MEDIA_TYPE", response.body!!["code"])
+    }
+
+    @Test
+    @DisplayName("/actuator/health доступен и возвращает статус UP")
+    fun actuatorHealthIsUp() {
+        val response = rest.getForEntity("/actuator/health", Map::class.java)
+        assertEquals(HttpStatus.OK, response.statusCode)
+        assertEquals("UP", response.body!!["status"])
     }
 }

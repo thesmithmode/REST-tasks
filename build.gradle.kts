@@ -29,6 +29,8 @@ dependencies {
     implementation("io.projectreactor:reactor-core")
     // Flyway выполняет миграции при старте.
     implementation("org.flywaydb:flyway-core")
+    // Actuator: /actuator/health для liveness/readiness-проб в k8s/docker.
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
 
     // Kotlin-рантайм для JSON и рефлексии.
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")

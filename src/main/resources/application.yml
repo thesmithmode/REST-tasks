@@ -2,6 +2,11 @@ spring:
   application:
     name: rest-tasks
 
+  # Сколько graceful shutdown ждёт активные запросы. Должно быть меньше,
+  # чем terminationGracePeriodSeconds у оркестратора (k8s по умолчанию 30с).
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
   # H2 in-memory по умолчанию — запускается без внешних зависимостей,
   # удобно для проверяющего и для тестов. MODE=PostgreSQL максимально
   # сближает диалекты, чтобы тот же native SQL работал в обоих окружениях.
@@ -10,6 +15,20 @@ spring:
     driver-class-name: org.h2.Driver
     username: sa
     password: ""
+    # HikariCP-лимиты. Дефолты Spring Boot: pool=10, без явных таймаутов на
+    # отдельный запрос — медленный SELECT может застрять соединение надолго.
+    # Выбранные значения — консервативный старт для middleweight-сервиса:
+    #   connection-timeout  — сколько ждать свободного соединения из пула;
+    #   validation-timeout  — таймаут pre-check connection'а;
+    #   max-lifetime        — принудительное ротирование соединений
+    #                         (меньше TCP keepalive в сетевом стеке).
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 3000
+      validation-timeout: 2000
+      max-lifetime: 1800000
+      pool-name: tasks-hikari
 
   # Flyway включён всегда: миграция V1 накатывается при старте приложения.
   flyway:
@@ -37,6 +56,36 @@ spring:
 
 server:
   port: 8080
+  # Graceful shutdown: в ответ на SIGTERM/SIGINT сервер перестаёт принимать
+  # новые соединения, но даёт уже начатым запросам до `shutdown-timeout`
+  # секунд завершиться. Без этого k8s-rolling-deploy рвёт живые запросы.
+  shutdown: graceful
+  # Запасная защита: если запрос всё-таки дойдёт до дефолтного
+  # BasicErrorController (например, при ошибке в самом advice) — не отдавать
+  # клиенту стек и класс исключения. Наш GlobalExceptionHandler формирует
+  # чистый ErrorResponse, но убираем даже гипотетическую утечку внутренностей.
+  # Ограничение размера тела JSON осознанно не ставим: server.tomcat.*-post-size
+  # относится только к form-urlencoded/multipart, для JSON пришлось бы писать
+  # фильтр. @Size на DTO ловит переразмер на уровне валидатора.
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-exception: false
+
+# Actuator: /actuator/health читаем, /actuator/info/metrics/... — закрыты.
+# Секьюрные эндпоинты выставлять наружу из коробки — плохой тон.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      # Не показываем имена БД/компонентов анонимам — внутренняя информация.
+      show-details: never
+      probes:
+        # /actuator/health/liveness и /readiness — k8s-friendly пути.
+        enabled: true
 
 ---
 # Профиль для реального PostgreSQL. Активируется через
