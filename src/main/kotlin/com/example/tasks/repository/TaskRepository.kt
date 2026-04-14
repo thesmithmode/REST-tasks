@@ -73,6 +73,22 @@ class TaskRepository(private val jdbcClient: JdbcClient) {
      * Общее число задач для расчёта totalElements/totalPages.
      * Отдельный запрос, т.к. LIMIT в основном запросе обрезает данные.
      */
+    /**
+     * Страница задач + общее число — один запрос на уровне сервиса.
+     *
+     * Оба SQL идут внутри одной readOnly-транзакции, поэтому `items`
+     * и `total` гарантированно консистентны: конкурентный INSERT/DELETE
+     * либо целиком попадёт в снапшот транзакции, либо не попадёт вовсе.
+     * Это важно на пагинации: иначе клиент мог получить 10 элементов
+     * и `totalElements = 9`, что выглядит как баг интерфейса.
+     *
+     * Возвращаем [Pair] намеренно — data-класс ради одной пары
+     * использованной в единственном месте был бы шумом.
+     */
+    @Transactional(readOnly = true)
+    fun pageOf(page: Int, size: Int, status: TaskStatus?): Pair<List<Task>, Long> =
+        findAll(page, size, status) to count(status)
+
     fun count(status: TaskStatus?): Long {
         val spec = jdbcClient.sql(if (status == null) SQL_COUNT_ALL else SQL_COUNT_BY_STATUS)
         if (status != null) {

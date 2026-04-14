@@ -1,5 +1,6 @@
 package com.example.tasks.controller
 
+import com.example.tasks.config.ApplicationConfig
 import com.example.tasks.dto.PageResponse
 import com.example.tasks.dto.TaskResponse
 import com.example.tasks.exception.GlobalExceptionHandler
@@ -39,8 +40,20 @@ import java.time.LocalDateTime
  * асинхронно: сначала делаем запрос, ждём результат через asyncDispatch —
  * иначе тело ответа будет пустым.
  */
-@WebMvcTest(TaskController::class)
-@Import(GlobalExceptionHandler::class)
+@WebMvcTest(
+    TaskController::class,
+    // Нужно, чтобы 404 на несуществующий путь попал в наш advice,
+    // а не ушёл в дефолтный Whitelabel Error Page — повторяем prod-настройку.
+    properties = [
+        "spring.mvc.throw-exception-if-no-handler-found=true",
+        "spring.web.resources.add-mappings=false",
+    ],
+)
+// GlobalExceptionHandler живёт рядом с контроллерами, но слайс
+// @WebMvcTest сам не подхватывает чужие @ControllerAdvice, поэтому
+// импортируем его явно. ApplicationConfig нужен ради Clock-бина,
+// от которого зависит advice.
+@Import(GlobalExceptionHandler::class, ApplicationConfig::class)
 class TaskControllerTest {
 
     @Autowired private lateinit var mockMvc: MockMvc
@@ -224,16 +237,93 @@ class TaskControllerTest {
     }
 
     @Test
-    @DisplayName("PATCH /api/tasks/{id}/status возвращает 400 на неизвестный enum")
+    @DisplayName("PATCH /api/tasks/{id}/status на неизвестный enum возвращает VALIDATION_ERROR с полем")
     fun updateStatusReturns400OnUnknownEnum() {
         mockMvc.perform(
             patch("/api/tasks/1/status")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""{"status":"FOO"}""")
         ).andExpect(status().isBadRequest)
-            .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"))
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+            .andExpect(jsonPath("$.errors[0].field").value("status"))
+            .andExpect(jsonPath("$.errors[0].message").value(
+                org.hamcrest.Matchers.containsString("FOO")
+            ))
 
         verify(exactly = 0) { service.updateStatus(any(), any()) }
+    }
+
+    @Test
+    @DisplayName("POST /api/tasks на обрыв JSON возвращает MALFORMED_REQUEST")
+    fun createReturns400OnBrokenJson() {
+        mockMvc.perform(
+            post("/api/tasks").contentType(MediaType.APPLICATION_JSON).content("{not json")
+        ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"))
+    }
+
+    @Test
+    @DisplayName("GET /api/tasks с page больше лимита возвращает 400")
+    fun listReturns400OnPageAboveLimit() {
+        mockMvc.perform(get("/api/tasks?page=1000000&size=10"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+
+        verify(exactly = 0) { service.getTasks(any(), any(), any()) }
+    }
+
+    @Test
+    @DisplayName("POST /api/tasks с невалидными title и description агрегирует ошибки")
+    fun createAggregatesAllFieldErrors() {
+        val body = objectMapper.writeValueAsString(
+            mapOf("title" to "", "description" to "x".repeat(1001))
+        )
+        mockMvc.perform(post("/api/tasks").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+            .andExpect(jsonPath("$.errors[?(@.field == 'title')]").exists())
+            .andExpect(jsonPath("$.errors[?(@.field == 'description')]").exists())
+
+        verify(exactly = 0) { service.createTask(any()) }
+    }
+
+    @Test
+    @DisplayName("POST /api/tasks с лишним полем возвращает MALFORMED_REQUEST")
+    fun createReturns400OnUnknownProperty() {
+        val body = """{"title":"ok title","description":"d","extra":"payload"}"""
+        mockMvc.perform(post("/api/tasks").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+            .andExpect(jsonPath("$.errors[0].field").value("extra"))
+    }
+
+    @Test
+    @DisplayName("Запрос к неизвестному пути возвращает 404 ROUTE_NOT_FOUND")
+    fun unknownRouteReturns404() {
+        mockMvc.perform(get("/api/unknown"))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("ROUTE_NOT_FOUND"))
+    }
+
+    @Test
+    @DisplayName("Неподдерживаемый HTTP-метод возвращает 405 METHOD_NOT_ALLOWED с Allow-заголовком")
+    fun unsupportedMethodReturns405() {
+        mockMvc.perform(patch("/api/tasks"))
+            .andExpect(status().isMethodNotAllowed)
+            .andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                .header().exists("Allow"))
+    }
+
+    @Test
+    @DisplayName("Неподдерживаемый Content-Type возвращает 415")
+    fun unsupportedMediaTypeReturns415() {
+        mockMvc.perform(
+            post("/api/tasks")
+                .contentType(MediaType.TEXT_PLAIN)
+                .content("title=x")
+        ).andExpect(status().isUnsupportedMediaType)
+            .andExpect(jsonPath("$.code").value("UNSUPPORTED_MEDIA_TYPE"))
     }
 
     @Test

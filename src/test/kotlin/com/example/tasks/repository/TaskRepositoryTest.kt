@@ -173,6 +173,22 @@ class TaskRepositoryTest @Autowired constructor(
     }
 
     @Test
+    @DisplayName("pageOf возвращает items и total в одной транзакции")
+    fun pageOfReturnsConsistentSlice() {
+        repository.save(newTask(title = "a", status = TaskStatus.NEW))
+        repository.save(newTask(title = "b", status = TaskStatus.DONE))
+        repository.save(newTask(title = "c", status = TaskStatus.DONE))
+
+        val (items, total) = repository.pageOf(0, 10, TaskStatus.DONE)
+        assertEquals(2, items.size)
+        assertEquals(2L, total)
+
+        val (allItems, allTotal) = repository.pageOf(0, 1, null)
+        assertEquals(1, allItems.size, "на страницу из 1 приходит один элемент")
+        assertEquals(3L, allTotal, "total должен отражать всю таблицу, а не размер страницы")
+    }
+
+    @Test
     @DisplayName("count считает все задачи или только по статусу")
     fun countTotalAndByStatus() {
         repository.save(newTask(status = TaskStatus.NEW))

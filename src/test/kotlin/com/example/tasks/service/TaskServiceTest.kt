@@ -149,8 +149,8 @@ class TaskServiceTest {
     @Test
     @DisplayName("getTasks без фильтра возвращает страницу и правильно считает totalPages")
     fun getTasks_returnsPageWithoutFilter() {
-        every { repository.findAll(0, 10, null) } returns listOf(sampleTask(1L), sampleTask(2L))
-        every { repository.count(null) } returns 2L
+        every { repository.pageOf(0, 10, null) } returns
+            (listOf(sampleTask(1L), sampleTask(2L)) to 2L)
 
         StepVerifier.create(service.getTasks(0, 10, null))
             .assertNext { page ->
@@ -166,9 +166,8 @@ class TaskServiceTest {
     @Test
     @DisplayName("getTasks с фильтром по статусу передаёт status в репозиторий")
     fun getTasks_passesStatusFilter() {
-        every { repository.findAll(1, 5, TaskStatus.DONE) } returns
-            listOf(sampleTask(id = 3L, status = TaskStatus.DONE))
-        every { repository.count(TaskStatus.DONE) } returns 11L
+        every { repository.pageOf(1, 5, TaskStatus.DONE) } returns
+            (listOf(sampleTask(id = 3L, status = TaskStatus.DONE)) to 11L)
 
         StepVerifier.create(service.getTasks(1, 5, TaskStatus.DONE))
             .assertNext { page ->
@@ -182,7 +181,6 @@ class TaskServiceTest {
             }
             .verifyComplete()
 
-        verify(exactly = 1) { repository.findAll(1, 5, TaskStatus.DONE) }
-        verify(exactly = 1) { repository.count(TaskStatus.DONE) }
+        verify(exactly = 1) { repository.pageOf(1, 5, TaskStatus.DONE) }
     }
 }

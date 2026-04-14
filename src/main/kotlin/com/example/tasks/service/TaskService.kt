@@ -11,7 +11,6 @@ import com.example.tasks.repository.TaskRepository
 import org.springframework.stereotype.Service
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Scheduler
-import reactor.core.scheduler.Schedulers
 import java.time.Clock
 import java.time.LocalDateTime
 
@@ -24,14 +23,16 @@ import java.time.LocalDateTime
  * стандартный рецепт «блокирующий IO в реактивном конвейере», и он
  * гарантирует, что блокировка не попадёт на event loop.
  *
- * Scheduler и Clock инжектируются (с дефолтами) — так их легко
- * подменить в тестах и сделать результат детерминированным.
+ * Clock и Scheduler инжектируются бинами из ApplicationConfig — так
+ * тесты могут подменить их на Clock.fixed / Schedulers.immediate()
+ * и получить детерминированный результат без привязки к системным
+ * часам и реальному пулу потоков.
  */
 @Service
 class TaskService(
     private val repository: TaskRepository,
-    private val clock: Clock = Clock.systemDefaultZone(),
-    private val jdbcScheduler: Scheduler = Schedulers.boundedElastic(),
+    private val clock: Clock,
+    private val jdbcScheduler: Scheduler,
 ) {
 
     fun createTask(request: CreateTaskRequest): Mono<TaskResponse> = Mono
@@ -59,19 +60,20 @@ class TaskService(
         .map(TaskResponse::from)
 
     fun getTasks(page: Int, size: Int, status: TaskStatus?): Mono<PageResponse<TaskResponse>> = Mono
+        // pageOf внутри — @Transactional(readOnly=true), поэтому SELECT
+        // страницы и SELECT COUNT(*) видят одинаковый снапшот БД
+        // и возвращаемый PageResponse всегда согласован.
         .fromCallable {
-            // Один вызов подписки, но два SQL-запроса подряд — это ок
-            // для пагинации (нужны и страница, и общий счётчик).
-            val items = repository.findAll(page, size, status).map(TaskResponse::from)
-            val total = repository.count(status)
-            PageResponse.of(items, page, size, total)
+            val (tasks, total) = repository.pageOf(page, size, status)
+            PageResponse.of(tasks.map(TaskResponse::from), page, size, total)
         }
         .subscribeOn(jdbcScheduler)
 
     fun updateStatus(id: Long, request: UpdateTaskStatusRequest): Mono<TaskResponse> {
-        // Валидация @NotNull на request.status уже сработала в контроллере,
-        // но на уровне типов Kotlin поле осталось nullable — явный cast
-        // избавляет от двойной проверки ниже по коду.
+        // Инвариант: через контроллер сюда попадает только request с
+        // ненулевым status (@Valid + @NotNull). requireNotNull — явная
+        // защита от программной ошибки, если сервис вызовут из другого
+        // места в обход валидации; fails fast с понятным сообщением.
         val newStatus = requireNotNull(request.status) { "status обязателен" }
         return Mono
             // updateStatusAndFetch атомарен на уровне БД (@Transactional):

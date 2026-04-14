@@ -25,13 +25,20 @@ data class ErrorResponse(
     val errors: List<FieldError>? = null,
 ) {
     companion object {
+        /**
+         * Собирает стандартный ErrorResponse. Таймстамп передаётся
+         * извне (формируется в advice через инжектированный Clock):
+         * тесты на формат ошибки должны быть детерминированными,
+         * а `LocalDateTime.now()` из библиотечного кода это ломает.
+         */
         fun of(
+            timestamp: LocalDateTime,
             status: HttpStatus,
             code: String,
             message: String?,
             errors: List<FieldError>? = null,
         ): ErrorResponse = ErrorResponse(
-            timestamp = LocalDateTime.now(),
+            timestamp = timestamp,
             status = status.value(),
             code = code,
             message = message ?: status.reasonPhrase,

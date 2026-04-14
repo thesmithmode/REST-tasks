@@ -27,11 +27,11 @@ import reactor.core.publisher.Mono
 /**
  * REST-контроллер каталога задач.
  *
- * Методы возвращают Mono<...> — Spring Web MVC умеет разворачивать
- * реактивные типы через async servlet, так что event-loop Jetty/Tomcat
- * не блокируется. Валидация тел запросов — через @Valid + Jakarta
- * Bean Validation, валидация параметров запроса — через @Validated +
- * @Min на уровне класса.
+ * Методы возвращают [Mono] — Spring Web MVC разворачивает реактивные
+ * типы через async servlet, поэтому поток Tomcat не блокируется на
+ * JDBC-вызовах в сервисе. Валидация тел запросов — через [Valid] +
+ * Jakarta Bean Validation, валидация параметров — через [Validated]
+ * на уровне класса в связке с [Min]/[Max] на параметрах.
  */
 @RestController
 @RequestMapping("/api/tasks")
@@ -46,17 +46,15 @@ class TaskController(private val service: TaskService) {
     @GetMapping
     fun list(
         // page/size обязательны по ТЗ (required=true — дефолт у @RequestParam).
-        // @Min защищает от отрицательных значений, @Max(100) на size —
-        // от DoS вида ?size=1000000, который заставил бы сервис выгрузить
-        // гигантский набор строк, съесть память и забить сеть.
-        @RequestParam @Min(0) page: Int,
+        // @Min защищает от отрицательных значений.
+        // @Max на page и size закрывает два разных вектора DoS:
+        //   * size=1000000 → сервис попытается отдать гигантский JSON;
+        //   * page=Int.MAX_VALUE → OFFSET = 2^31 * size, план PG деградирует
+        //     до sequential scan таблицы.
+        @RequestParam @Min(0) @Max(MAX_PAGE_NUMBER) page: Int,
         @RequestParam @Min(1) @Max(MAX_PAGE_SIZE) size: Int,
         @RequestParam(required = false) status: TaskStatus?,
     ): Mono<PageResponse<TaskResponse>> = service.getTasks(page, size, status)
-
-    private companion object {
-        const val MAX_PAGE_SIZE = 100L
-    }
 
     @GetMapping("/{id}")
     fun getById(@PathVariable id: Long): Mono<TaskResponse> =
@@ -73,4 +71,15 @@ class TaskController(private val service: TaskService) {
         // 204 No Content по ТЗ: thenReturn подставляет константное значение
         // после завершения Mono<Void> — дешевле и чище, чем fromCallable.
         service.deleteTask(id).thenReturn(ResponseEntity.noContent().build())
+
+    private companion object {
+        // @Max/@Min принимают long (примитив в Java-аннотации), поэтому
+        // константы тоже Long — иначе Kotlin не пропустит ссылку.
+
+        /** Максимум элементов на страницу; защита от выгрузки гигантских выборок. */
+        const val MAX_PAGE_SIZE = 100L
+
+        /** Максимум номер страницы; защита от OFFSET-сканов больших таблиц. */
+        const val MAX_PAGE_NUMBER = 100_000L
+    }
 }

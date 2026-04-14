@@ -20,6 +20,20 @@ spring:
   jackson:
     serialization:
       write-dates-as-timestamps: false
+    deserialization:
+      # Лишние поля в теле — ошибка, а не тихое игнорирование.
+      # Ловим опечатки клиента раньше, до бизнес-логики.
+      fail-on-unknown-properties: true
+
+  # Неизвестный путь должен пробрасываться нашим advice как 404 с
+  # телом ErrorResponse, а не падать в дефолтный Whitelabel Error Page.
+  mvc:
+    throw-exception-if-no-handler-found: true
+  web:
+    resources:
+      # Без этого DispatcherServlet делегирует отсутствующие пути в
+      # ResourceHttpRequestHandler и NoHandlerFoundException не летит.
+      add-mappings: false
 
 server:
   port: 8080
