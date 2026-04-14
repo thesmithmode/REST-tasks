@@ -8,12 +8,15 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration
 import org.springframework.boot.autoconfigure.jdbc.JdbcClientAutoConfiguration
 import org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration
 import org.springframework.boot.test.autoconfigure.jdbc.JdbcTest
 import org.springframework.context.annotation.Import
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.TestPropertySource
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
@@ -50,6 +53,10 @@ import java.time.temporal.ChronoUnit
 ])
 class TaskRepositoryTest @Autowired constructor(
     private val repository: TaskRepository,
+    // JdbcClient нужен для кейсов, которые обходят репозиторий: проверить
+    // CHECK-констрейнт, например, нельзя через save(Task) — enum исключает
+    // невалидное значение ещё до SQL.
+    private val jdbcClient: JdbcClient,
 ) {
 
     private fun newTask(
@@ -186,6 +193,25 @@ class TaskRepositoryTest @Autowired constructor(
         val (allItems, allTotal) = repository.pageOf(0, 1, null)
         assertEquals(1, allItems.size, "на страницу из 1 приходит один элемент")
         assertEquals(3L, allTotal, "total должен отражать всю таблицу, а не размер страницы")
+    }
+
+    @Test
+    @DisplayName("CHECK-констрейнт на status блокирует невалидное значение в обход приложения")
+    fun checkConstraintBlocksBadStatus() {
+        val ex = assertThrows<DataIntegrityViolationException> {
+            jdbcClient.sql(
+                """
+                INSERT INTO tasks (title, description, status, created_at, updated_at)
+                VALUES ('t', null, 'WRONG_STATUS', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """.trimIndent()
+            ).update()
+        }
+        // H2 и PG по-разному формулируют сообщение, поэтому проверяем имя констрейнта.
+        assertTrue(
+            (ex.message ?: "").contains("chk_tasks_status", ignoreCase = true) ||
+                (ex.cause?.message ?: "").contains("chk_tasks_status", ignoreCase = true),
+            "ожидалось нарушение именно chk_tasks_status"
+        )
     }
 
     @Test
